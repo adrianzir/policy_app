@@ -134,6 +134,15 @@ export const api = {
       return handleResponse(res);
     },
 
+    // Anula la póliza: registra la fecha de anulación como fecha de término
+    anular: async (id) => {
+      const res = await fetch(`${API_BASE_URL}/policies/${id}/anular`, {
+        method: 'PUT',
+        headers: getHeaders()
+      });
+      return handleResponse(res);
+    },
+
     downloadPdf: async (id, numeroPoliza) => {
       const res = await fetch(`${API_BASE_URL}/policies/${id}/download`, {
         headers: getHeaders()

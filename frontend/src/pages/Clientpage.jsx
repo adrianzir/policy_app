@@ -200,7 +200,8 @@ function Clientpage({ currentClient, onLoginSuccess, onLogout }) {
                             type="button"
                             onClick={() => api.policies.downloadPdf(poliza.id, poliza.numero_poliza)}
                           >
-                            📥
+                            <i className="fa-solid fa-download" aria-hidden="true"></i>
+                            <span className="sr-only">Descargar PDF</span>
                           </button>
                         </td>
                       </tr>

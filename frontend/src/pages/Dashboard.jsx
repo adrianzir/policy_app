@@ -17,6 +17,8 @@ function Dashboard({ currentUser }) {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState('edit');
   const [selectedPolicyId, setSelectedPolicyId] = useState(null);
+  // Segundo paso de anulación: evita acciones irreversibles por un clic accidental
+  const [confirmAnular, setConfirmAnular] = useState(false);
 
   // Campos del Formulario
   const [formData, setFormData] = useState({
@@ -110,6 +112,7 @@ function Dashboard({ currentUser }) {
     setActiveTab('policies');
     setModalMode('create');
     setSelectedPolicyId(null);
+    setConfirmAnular(false);
     setFormData({
       numero_poliza: '',
       cliente_rut: '',
@@ -130,7 +133,7 @@ function Dashboard({ currentUser }) {
   const handleOpenEditModal = (policy) => {
     setModalMode('edit');
     setSelectedPolicyId(policy.id);
-    
+    setConfirmAnular(false);
     // Convertir fechas SQL a formato YYYY-MM-DD
     const formatDate = (isoString) => {
       if (!isoString) return '';
@@ -190,6 +193,28 @@ function Dashboard({ currentUser }) {
     }
   };
 
+  // Anula la póliza: la fecha de hoy queda registrada como fecha de término
+  // (aparece en la columna "Vence") y el estado pasa a "Anulada".
+  const handleAnular = async () => {
+    setError(null);
+    setSuccess(null);
+    try {
+      const response = await api.policies.anular(selectedPolicyId);
+      setSuccess(response.message || 'Póliza anulada.');
+      setConfirmAnular(false);
+      setIsModalOpen(false);
+      // Recarga la lista y las opciones de filtro (ahora aparece "Anulada")
+      fetchPolicies();
+      api.policies
+        .getFilters()
+        .then((options) => setFilterOptions(options))
+        .catch(() => {});
+    } catch (err) {
+      setError(err.message || 'Error al anular la póliza.');
+      setConfirmAnular(false);
+    }
+  };
+
   return (
     <div className="dashboard-container" style={{ animation: 'fadeIn 0.4s ease-out' }}>
       <div className="dashboard-header">
@@ -203,19 +228,19 @@ function Dashboard({ currentUser }) {
           onClick={handleOpenCreateModal}
           title="Registrar una nueva póliza"
         >
-          ➕ Crear Póliza
+          <i className="fa-solid fa-plus" aria-hidden="true"></i> Crear Póliza
         </button>
       </div>
 
       {success && (
         <div className="alert alert-success">
-          ✅ {success}
+          <i className="fa-solid fa-circle-check" aria-hidden="true"></i> {success}
         </div>
       )}
       
       {error && (
         <div className="alert alert-error">
-          ⚠️ {error}
+          <i className="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> {error}
         </div>
       )}
 
@@ -224,13 +249,13 @@ function Dashboard({ currentUser }) {
           className={`tab-btn ${activeTab === 'policies' ? 'active' : ''}`}
           onClick={() => setActiveTab('policies')}
         >
-           Pólizas Registradas
+          <i className="fa-solid fa-file-shield" aria-hidden="true"></i> Pólizas Registradas
         </button>
         <button 
           className={`tab-btn ${activeTab === 'logs' ? 'active' : ''}`}
           onClick={() => setActiveTab('logs')}
         >
-           Bitácora de Auditoría
+          <i className="fa-solid fa-clock-rotate-left" aria-hidden="true"></i> Bitácora de Auditoría
         </button>
       </div>
 
@@ -313,14 +338,16 @@ function Dashboard({ currentUser }) {
                           title="Descargar PDF"
                           onClick={() => handleDownloadPdf(p.id, p.numero_poliza)}
                         >
-                          📥
+                          <i className="fa-solid fa-download" aria-hidden="true"></i>
+                          <span className="sr-only">Descargar PDF</span>
                         </button>
                         <button 
                           className="btn btn-secondary btn-icon-only" 
                           title="Editar Póliza"
                           onClick={() => handleOpenEditModal(p)}
                         >
-                          ✏️
+                          <i className="fa-solid fa-pen-to-square" aria-hidden="true"></i>
+                          <span className="sr-only">Editar Póliza</span>
                         </button>
                       </td>
                     </tr>
@@ -387,7 +414,15 @@ function Dashboard({ currentUser }) {
               <h3 className="modal-title">
                 {modalMode === 'create' ? 'Registrar Nueva Póliza' : 'Editar Póliza'}
               </h3>
-              <button className="modal-close" onClick={() => setIsModalOpen(false)}>×</button>
+              <button
+                className="modal-close"
+                onClick={() => {
+                  setConfirmAnular(false);
+                  setIsModalOpen(false);
+                }}
+              >
+                ×
+              </button>
             </div>
             
             <form onSubmit={handleFormSubmit}>
@@ -552,12 +587,54 @@ function Dashboard({ currentUser }) {
               </div>
 
               <div className="modal-actions">
-                <button type="button" className="btn btn-secondary" onClick={() => setIsModalOpen(false)}>
-                  Cancelar
-                </button>
-                <button type="submit" className="btn btn-primary">
-                  {modalMode === 'create' ? 'Registrar Póliza' : 'Guardar Cambios'}
-                </button>
+                {modalMode === 'edit' && formData.estado !== 'Anulada' && (
+                  <div className="anular-group">
+                    {confirmAnular ? (
+                      <>
+                        <span className="anular-aviso">
+                          <i className="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+                          {' '}Se registrará la fecha de hoy como fecha de término. No se puede deshacer.
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() => setConfirmAnular(false)}
+                        >
+                          Volver
+                        </button>
+                        <button type="button" className="btn btn-danger" onClick={handleAnular}>
+                          <i className="fa-solid fa-ban" aria-hidden="true"></i> Sí, anular póliza
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-danger"
+                        onClick={() => setConfirmAnular(true)}
+                      >
+                        <i className="fa-solid fa-ban" aria-hidden="true"></i> Anular Póliza
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {!confirmAnular && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => {
+                        setConfirmAnular(false);
+                        setIsModalOpen(false);
+                      }}
+                    >
+                      Cancelar
+                    </button>
+                    <button type="submit" className="btn btn-primary">
+                      {modalMode === 'create' ? 'Registrar Póliza' : 'Guardar Cambios'}
+                    </button>
+                  </>
+                )}
               </div>
             </form>
           </div>

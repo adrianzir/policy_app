@@ -29,6 +29,16 @@ router.put(
   policyController.updatePolicy
 );
 
+// Anular póliza - solo personal.
+// Registra la fecha de anulación como fecha de término (queda en la columna "Vence").
+// Va antes de GET /:id para no competir con las rutas de parámetro.
+router.put(
+  '/:id/anular',
+  requireStaff,
+  logOperation('ANULACION_POLIZA', (req) => `Anuló la póliza ID ${req.params.id}.`),
+  policyController.anularPolicy
+);
+
 // Descargar póliza en PDF (personal: cualquiera; cliente: solo las suyas)
 router.get(
   '/:id/download',
