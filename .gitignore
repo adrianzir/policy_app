@@ -1,0 +1,21 @@
+# Dependencias
+node_modules/
+
+# Builds del frontend
+frontend/dist/
+
+# Variables de entorno (credenciales reales)
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+npm-debug.log*
+
+# Sistema
+.DS_Store
+Thumbs.db
+
+# Archivos subidos (pólizas, etc.)
+backend/uploads/
