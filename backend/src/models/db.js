@@ -8,6 +8,8 @@ const pool = new Pool({
   database: process.env.DB_NAME || 'policy_db',
   password: process.env.DB_PASSWORD || '1234',
   port: parseInt(process.env.DB_PORT || '5432'),
+  // En la nube (Render/Neon/Supabase) se requiere SSL: DB_SSL=true
+  ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
 });
 
 pool.on('connect', () => {

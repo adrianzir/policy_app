@@ -15,8 +15,14 @@ app.use(express.json());
 
 // Asegurar que exista la carpeta de archivos cargados (uploads/polizas)
 const uploadDir = path.join(__dirname, '../uploads/polizas');
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
+try {
+  if (!fs.existsSync(uploadDir)) {
+    fs.mkdirSync(uploadDir, { recursive: true });
+  }
+} catch (e) {
+  // En entornos con filesystem de solo lectura no es crítico: la carpeta
+  // solo se usa si el código llega a guardar archivos físicos.
+  console.warn('No se pudo crear la carpeta de uploads:', e.message);
 }
 
 // Servir estáticos de archivos de póliza cargados

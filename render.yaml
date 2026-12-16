@@ -1,0 +1,29 @@
+# Render Blueprint: despliega el backend de policy_app como Web Service.
+# Documentación: https://docs.render.com/blueprint-spec
+services:
+  - type: web
+    name: policy-app-backend
+    runtime: node
+    rootDir: backend
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Base de datos PostgreSQL en la nube (Neon, Supabase o Railway)
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "5432"
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_NAME
+        sync: false
+      - key: DB_SSL
+        value: "true"
+      - key: JWT_SECRET
+        generateValue: true

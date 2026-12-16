@@ -1,4 +1,6 @@
-const API_BASE_URL = 'http://localhost:5000/api';
+// URL base de la API: en desarrollo usa localhost, en producción (Vercel)
+// se inyecta desde la variable de entorno VITE_API_URL.
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
 // Obtiene el token JWT de la sesión activa (colaborador o cliente)
 const getSessionToken = () => {
