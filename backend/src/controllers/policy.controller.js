@@ -3,6 +3,67 @@ const fs = require('fs');
 const path = require('path');
 
 // ---------------------------------------------------------------------------
+// Validación de datos de póliza
+// Se valida en el servidor aunque el formulario ya lo haga en el navegador:
+// la API nunca debe confiar en lo que llega del cliente.
+// ---------------------------------------------------------------------------
+
+const TIPOS_SEGURO = [
+  'Seguro Automotriz',
+  'Seguro de Hogar',
+  'Seguro de Vida',
+  'Seguro de Salud',
+  'Seguro de Viaje',
+  'Seguro de Educación',
+  'Seguro de Responsabilidad Civil',
+  'Seguro Empresarial'
+];
+
+const ESTADOS_POLIZA = ['Activa', 'Vencida', 'Anulada'];
+
+// Normaliza un RUT chileno a "12.345.678-9". Devuelve null si no es posible.
+const normalizarRut = (valor) => {
+  const limpio = String(valor ?? '').replace(/[^0-9kK]/g, '').toUpperCase();
+  // El cuerpo debe ser numérico de 6 a 8 dígitos y el verificador un dígito o K:
+  // sin eso, cadenas de letras quedarían reducidas a algo como "K-K".
+  if (!/^\d{1,8}[0-9K]$/.test(limpio)) return null;
+  const cuerpo = limpio.slice(0, -1);
+  const dv = limpio.slice(-1);
+  if (cuerpo.length < 6) return null;
+  return `${cuerpo.replace(/\B(?=(\d{3})+(?!\d))/g, '.')}-${dv}`;
+};
+
+const esEmailValido = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(v).trim());
+
+// Devuelve un mensaje de error o null si el valor es correcto
+const validarCliente = ({ rut, nombre, email, telefono }) => {
+  const r = normalizarRut(rut);
+  if (!r) return 'cliente_rut debe tener formato 12.345.678-9.';
+
+  const n = String(nombre ?? '').trim();
+  if (n.length < 3) return 'cliente_nombre debe tener al menos 3 caracteres.';
+  if (n.length > 100) return 'cliente_nombre no puede superar los 100 caracteres.';
+  if (!/^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ .'\-]+$/.test(n))
+    return 'cliente_nombre solo admite letras, espacios y acentos.';
+
+  if (email) {
+    if (String(email).length > 100) return 'cliente_email no puede superar los 100 caracteres.';
+    if (!esEmailValido(email)) return 'cliente_email no tiene un formato válido.';
+  }
+
+  if (telefono) {
+    const t = String(telefono).trim();
+    if (t.length > 20) return 'cliente_telefono no puede superar los 20 caracteres.';
+    if (!/^[+\d\s().-]+$/.test(t)) return 'cliente_telefono contiene caracteres no permitidos.';
+    const digitos = t.replace(/\D/g, '');
+    if (digitos.length < 8 || digitos.length > 15)
+      return 'cliente_telefono debe tener entre 8 y 15 dígitos.';
+  }
+
+  return null;
+};
+
+// ---------------------------------------------------------------------------
 // Generación de PDF
 // El PDF se construye a mano para no depender de librerías pesadas, pero los
 // offsets de la tabla xref y el startxref se calculan en tiempo de ejecución:
@@ -242,22 +303,60 @@ exports.createPolicy = async (req, res) => {
   if (!Number.isFinite(numero)) {
     return res.status(400).json({ error: 'numero_poliza debe ser un valor numérico.' });
   }
+  if (!Number.isInteger(numero) || numero < 1 || numero > 99999999) {
+    return res.status(400).json({
+      error: 'numero_poliza debe ser un entero de 1 a 8 dígitos (ej: 26000001).'
+    });
+  }
   if (!Number.isFinite(monto)) {
     return res.status(400).json({ error: 'monto_asegurado debe ser un valor numérico.' });
   }
+  if (monto <= 0) {
+    return res.status(400).json({ error: 'monto_asegurado debe ser mayor a 0.' });
+  }
+  if (monto > 999999999999) {
+    return res.status(400).json({ error: 'monto_asegurado no puede superar los 12 dígitos.' });
+  }
   if (!Number.isFinite(primaValor)) {
     return res.status(400).json({ error: 'prima debe ser un valor numérico.' });
+  }
+  if (primaValor <= 0) {
+    return res.status(400).json({ error: 'prima debe ser mayor a 0.' });
+  }
+  if (primaValor > 9999999999) {
+    return res.status(400).json({ error: 'prima no puede superar los 10 dígitos.' });
+  }
+
+  if (!TIPOS_SEGURO.includes(tipo_seguro)) {
+    return res.status(400).json({
+      error: `tipo_seguro debe ser una de las opciones permitidas: ${TIPOS_SEGURO.join(', ')}.`
+    });
+  }
+  if (estado && !ESTADOS_POLIZA.includes(estado)) {
+    return res.status(400).json({
+      error: `estado debe ser uno de: ${ESTADOS_POLIZA.join(', ')}.`
+    });
   }
 
   const esFechaValida = (valor) => /^\d{4}-\d{2}-\d{2}$/.test(valor) && !Number.isNaN(Date.parse(valor));
   if (!esFechaValida(fecha_inicio) || !esFechaValida(fecha_termino)) {
     return res.status(400).json({ error: 'Formato de fecha inválido. Usa AAAA-MM-DD.' });
   }
-  if (fecha_termino < fecha_inicio) {
+  if (fecha_termino <= fecha_inicio) {
     return res.status(400).json({ error: 'fecha_termino debe ser posterior a fecha_inicio.' });
   }
 
-  const rut = String(cliente_rut).trim();
+  // Formato y normalización del RUT del cliente
+  const errorCliente = validarCliente({
+    rut: cliente_rut,
+    nombre: cliente_nombre,
+    email: cliente_email,
+    telefono: cliente_telefono
+  });
+  if (errorCliente) {
+    return res.status(400).json({ error: errorCliente });
+  }
+  const rut = normalizarRut(cliente_rut);
 
   // 3. Transacción con una conexión dedicada del pool
   const client = await db.pool.connect();
@@ -319,6 +418,56 @@ exports.updatePolicy = async (req, res) => {
     cliente_telefono,
     clausula_especial
   } = req.body;
+
+  // Validación de datos: mismo criterio que en la creación.
+  // Solo se valida lo que llega definido, para tolerar peticiones parciales.
+  if (tipo_seguro !== undefined && tipo_seguro !== '' && !TIPOS_SEGURO.includes(tipo_seguro)) {
+    return res.status(400).json({
+      error: `tipo_seguro debe ser una de las opciones permitidas: ${TIPOS_SEGURO.join(', ')}.`
+    });
+  }
+  if (estado !== undefined && estado !== '' && !ESTADOS_POLIZA.includes(estado)) {
+    return res.status(400).json({
+      error: `estado debe ser uno de: ${ESTADOS_POLIZA.join(', ')}.`
+    });
+  }
+
+  const esFechaValida = (valor) => /^\d{4}-\d{2}-\d{2}$/.test(valor) && !Number.isNaN(Date.parse(valor));
+  if (fecha_inicio && !esFechaValida(fecha_inicio)) {
+    return res.status(400).json({ error: 'fecha_inicio no tiene un formato válido (AAAA-MM-DD).' });
+  }
+  if (fecha_termino && !esFechaValida(fecha_termino)) {
+    return res.status(400).json({ error: 'fecha_termino no tiene un formato válido (AAAA-MM-DD).' });
+  }
+  if (fecha_inicio && fecha_termino && fecha_termino <= fecha_inicio) {
+    return res.status(400).json({ error: 'fecha_termino debe ser posterior a fecha_inicio.' });
+  }
+
+  if (monto_asegurado !== undefined && monto_asegurado !== null && monto_asegurado !== '') {
+    const monto = Number(monto_asegurado);
+    if (!Number.isFinite(monto)) return res.status(400).json({ error: 'monto_asegurado debe ser numérico.' });
+    if (monto <= 0) return res.status(400).json({ error: 'monto_asegurado debe ser mayor a 0.' });
+    if (monto > 999999999999) return res.status(400).json({ error: 'monto_asegurado no puede superar los 12 dígitos.' });
+  }
+
+  if (prima !== undefined && prima !== null && prima !== '') {
+    const primaValor = Number(prima);
+    if (!Number.isFinite(primaValor)) return res.status(400).json({ error: 'prima debe ser numérica.' });
+    if (primaValor <= 0) return res.status(400).json({ error: 'prima debe ser mayor a 0.' });
+    if (primaValor > 9999999999) return res.status(400).json({ error: 'prima no puede superar los 10 dígitos.' });
+  }
+
+  if (cliente_nombre) {
+    const errorCliente = validarCliente({
+      rut: '00.000.000-0', // el RUT real no cambia al editar: se valida solo lo editable
+      nombre: cliente_nombre,
+      email: cliente_email,
+      telefono: cliente_telefono
+    });
+    if (errorCliente && !errorCliente.startsWith('cliente_rut')) {
+      return res.status(400).json({ error: errorCliente });
+    }
+  }
 
   // Conexión dedicada: BEGIN/COMMIT/ROLLBACK deben usar siempre la misma conexión
   const client = await db.pool.connect();

@@ -1,6 +1,121 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
 
+// Opciones predefinidas de los desplegables del formulario
+const TIPOS_SEGURO = [
+  'Seguro Automotriz',
+  'Seguro de Hogar',
+  'Seguro de Vida',
+  'Seguro de Salud',
+  'Seguro de Viaje',
+  'Seguro de Educación',
+  'Seguro de Responsabilidad Civil',
+  'Seguro Empresarial'
+];
+
+const ESTADOS_POLIZA = ['Activa', 'Vencida', 'Anulada'];
+
+// Normaliza un RUT chileno: "123456789" o "12.345.678-9" -> "12.345.678-9".
+// Devuelve null cuando el RUT no tiene un formato posible: el cuerpo debe ser
+// numérico de 6 a 8 dígitos y el verificador un dígito o K.
+const normalizarRut = (valor) => {
+  const limpio = String(valor ?? '').replace(/[^0-9kK]/g, '').toUpperCase();
+  if (!/^\d{1,8}[0-9K]$/.test(limpio)) return null;
+  const cuerpo = limpio.slice(0, -1);
+  const dv = limpio.slice(-1);
+  if (cuerpo.length < 6) return null;
+  return `${cuerpo.replace(/\B(?=(\d{3})+(?!\d))/g, '.')}-${dv}`;
+};
+
+// Valida el formulario y devuelve un objeto { campo: mensaje }.
+// En modo 'edit' se omiten las reglas de lista para no bloquear datos
+// ya guardados que pudieran tener otro formato.
+const validarPoliza = (data, modo = 'create') => {
+  const errs = {};
+  const esCreacion = modo === 'create';
+  const texto = (v) => String(v ?? '').trim();
+
+  // Número de póliza: entero de 1 a 8 dígitos (columna numeric(8,0))
+  const numCrudo = texto(data.numero_poliza);
+  const num = numCrudo.replace(/\.0+$/, '');
+  if (!numCrudo) errs.numero_poliza = 'Ingresa el número de póliza.';
+  else if (!/^\d{1,8}$/.test(num))
+    errs.numero_poliza = 'Debe ser numérico de 1 a 8 dígitos (ej: 26000001).';
+
+  // Tipo de seguro
+  if (!texto(data.tipo_seguro)) errs.tipo_seguro = 'Selecciona un tipo de seguro.';
+  else if (esCreacion && !TIPOS_SEGURO.includes(data.tipo_seguro))
+    errs.tipo_seguro = 'Selecciona una opción de la lista.';
+
+  // RUT del cliente
+  const rut = texto(data.cliente_rut);
+  if (!rut) errs.cliente_rut = 'Ingresa el RUT del cliente.';
+  else if (!normalizarRut(rut)) errs.cliente_rut = 'Formato inválido. Usa 12.345.678-9.';
+
+  // Nombre del cliente
+  const nombre = texto(data.cliente_nombre);
+  if (!nombre) errs.cliente_nombre = 'Ingresa el nombre del cliente.';
+  else if (nombre.length < 3) errs.cliente_nombre = 'Debe tener al menos 3 caracteres.';
+  else if (nombre.length > 100) errs.cliente_nombre = 'Máximo 100 caracteres.';
+  else if (!/^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ .'\-]+$/.test(nombre))
+    errs.cliente_nombre = 'Solo letras, espacios y acentos.';
+
+  // Email (opcional, pero si viene debe ser válido)
+  const email = texto(data.cliente_email);
+  if (email.length > 100) errs.cliente_email = 'Máximo 100 caracteres.';
+  else if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email))
+    errs.cliente_email = 'Correo inválido. Ej: correo@ejemplo.com';
+
+  // Teléfono (opcional)
+  const tel = texto(data.cliente_telefono);
+  if (tel.length > 20) errs.cliente_telefono = 'Máximo 20 caracteres.';
+  else if (tel) {
+    const digitos = tel.replace(/\D/g, '');
+    if (!/^[+\d\s().-]+$/.test(tel)) errs.cliente_telefono = 'Caracteres no permitidos.';
+    else if (digitos.length < 8 || digitos.length > 15)
+      errs.cliente_telefono = 'Debe tener entre 8 y 15 dígitos.';
+  }
+
+  // Fechas de vigencia
+  const inicio = texto(data.fecha_inicio);
+  const termino = texto(data.fecha_termino);
+  if (!inicio) errs.fecha_inicio = 'Selecciona la fecha de inicio.';
+  if (!termino) errs.fecha_termino = 'Selecciona la fecha de término.';
+  else if (inicio && termino <= inicio)
+    errs.fecha_termino = 'Debe ser posterior a la fecha de inicio.';
+
+  // Monto asegurado (numeric(12,2))
+  const montoCrudo = texto(data.monto_asegurado);
+  const monto = Number(montoCrudo);
+  if (!montoCrudo) errs.monto_asegurado = 'Ingresa el monto asegurado.';
+  else if (!Number.isFinite(monto)) errs.monto_asegurado = 'Debe ser un número.';
+  else if (monto <= 0) errs.monto_asegurado = 'Debe ser mayor a 0.';
+  else if (monto > 999999999999) errs.monto_asegurado = 'Máximo 12 dígitos.';
+
+  // Prima mensual (numeric(10,2))
+  const primaCruda = texto(data.prima);
+  const prima = Number(primaCruda);
+  if (!primaCruda) errs.prima = 'Ingresa la prima mensual.';
+  else if (!Number.isFinite(prima)) errs.prima = 'Debe ser un número.';
+  else if (prima <= 0) errs.prima = 'Debe ser mayor a 0.';
+  else if (prima > 9999999999) errs.prima = 'Máximo 10 dígitos.';
+
+  // Estado
+  if (!texto(data.estado)) errs.estado = 'Selecciona el estado.';
+  else if (esCreacion && !ESTADOS_POLIZA.includes(data.estado))
+    errs.estado = 'Selecciona una opción de la lista.';
+
+  return errs;
+};
+
+// Mensaje de error que aparece debajo de cada campo
+const CampoError = ({ mensaje }) =>
+  mensaje ? (
+    <span className="field-error">
+      <i className="fa-solid fa-circle-exclamation" aria-hidden="true"></i> {mensaje}
+    </span>
+  ) : null;
+
 function Dashboard({ currentUser }) {
   const [activeTab, setActiveTab] = useState('policies'); // 'policies' | 'logs'
   const [policies, setPolicies] = useState([]);
@@ -19,6 +134,8 @@ function Dashboard({ currentUser }) {
   const [selectedPolicyId, setSelectedPolicyId] = useState(null);
   // Segundo paso de anulación: evita acciones irreversibles por un clic accidental
   const [confirmAnular, setConfirmAnular] = useState(false);
+  // Errores de validación por campo, mostrados dentro del modal
+  const [formErrors, setFormErrors] = useState({});
 
   // Campos del Formulario
   const [formData, setFormData] = useState({
@@ -27,7 +144,7 @@ function Dashboard({ currentUser }) {
     cliente_nombre: '',
     cliente_email: '',
     cliente_telefono: '',
-    tipo_seguro: 'Seguro Automotriz',
+    tipo_seguro: '',
     fecha_inicio: '',
     fecha_termino: '',
     monto_asegurado: '',
@@ -119,7 +236,7 @@ function Dashboard({ currentUser }) {
       cliente_nombre: '',
       cliente_email: '',
       cliente_telefono: '',
-      tipo_seguro: 'Seguro Automotriz',
+      tipo_seguro: '',
       fecha_inicio: '',
       fecha_termino: '',
       monto_asegurado: '',
@@ -127,6 +244,7 @@ function Dashboard({ currentUser }) {
       estado: 'Activa',
       clausula_especial: ''
     });
+    setFormErrors({});
     setIsModalOpen(true);
   };
 
@@ -154,6 +272,7 @@ function Dashboard({ currentUser }) {
       estado: policy.estado,
       clausula_especial: policy.clausula_especial || ''
     });
+    setFormErrors({});
     setIsModalOpen(true);
   };
 
@@ -163,12 +282,26 @@ function Dashboard({ currentUser }) {
       ...formData,
       [name]: value
     });
+    // Borra el error del campo en cuanto el usuario empieza a corregirlo
+    if (formErrors[name]) {
+      const resto = { ...formErrors };
+      delete resto[name];
+      setFormErrors(resto);
+    }
   };
 
   const handleFormSubmit = async (e) => {
     e.preventDefault();
     setError(null);
     setSuccess(null);
+
+    // Validación en el navegador: evita el viaje de ida y vuelta al servidor
+    const errores = validarPoliza(formData, modalMode);
+    if (Object.keys(errores).length > 0) {
+      setFormErrors(errores);
+      return;
+    }
+    setFormErrors({});
 
     try {
       if (modalMode === 'create') {
@@ -215,6 +348,20 @@ function Dashboard({ currentUser }) {
     }
   };
 
+  // Opciones de los desplegables del modal. Si un registro guardado tiene un
+  // valor que ya no está en la lista, se agrega para no perderlo al editar.
+  const opcionesTipoSeguro = TIPOS_SEGURO.includes(formData.tipo_seguro)
+    ? TIPOS_SEGURO
+    : [formData.tipo_seguro, ...TIPOS_SEGURO].filter(Boolean);
+
+  const estadosParaModo = modalMode === 'create'
+    ? ESTADOS_POLIZA.filter((e) => e !== 'Anulada')
+    : ESTADOS_POLIZA;
+
+  const opcionesEstado = estadosParaModo.includes(formData.estado)
+    ? estadosParaModo
+    : [formData.estado, ...estadosParaModo].filter(Boolean);
+
   return (
     <div className="dashboard-container" style={{ animation: 'fadeIn 0.4s ease-out' }}>
       <div className="dashboard-header">
@@ -238,7 +385,7 @@ function Dashboard({ currentUser }) {
         </div>
       )}
       
-      {error && (
+      {error && !isModalOpen && (
         <div className="alert alert-error">
           <i className="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> {error}
         </div>
@@ -426,29 +573,42 @@ function Dashboard({ currentUser }) {
             </div>
             
             <form onSubmit={handleFormSubmit}>
+              {error && (
+                <div className="alert alert-error">
+                  <i className="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> {error}
+                </div>
+              )}
               <div className="form-row">
                 <div className="form-group">
                   <label>Número de Póliza</label>
                   <input
                     type="text"
                     name="numero_poliza"
-                    className="form-control"
+                    className={`form-control ${formErrors.numero_poliza ? 'is-invalid' : ''}`}
                     placeholder="Ej: 26XXXXXX"
+                    inputMode="numeric"
                     value={formData.numero_poliza}
                     onChange={handleFormChange}
                     disabled={modalMode === 'edit'} 
                     required
                   />
+                  <CampoError mensaje={formErrors.numero_poliza} />
                 </div>
                 <div className="form-group">
                   <label>Tipo de Seguro</label>
-                  <input
-                    name="tipo_seguro" 
-                    className="form-control"
+                  <select
+                    name="tipo_seguro"
+                    className={`form-control ${formErrors.tipo_seguro ? 'is-invalid' : ''}`}
                     value={formData.tipo_seguro}
                     onChange={handleFormChange}
                     disabled={modalMode === 'edit'}
-                  />
+                  >
+                    <option value="">Selecciona un tipo de seguro</option>
+                    {opcionesTipoSeguro.map((tipo) => (
+                      <option key={tipo} value={tipo}>{tipo}</option>
+                    ))}
+                  </select>
+                  <CampoError mensaje={formErrors.tipo_seguro} />
                 </div>
               </div>
 
@@ -458,25 +618,27 @@ function Dashboard({ currentUser }) {
                   <input
                     type="text"
                     name="cliente_rut"
-                    className="form-control"
+                    className={`form-control ${formErrors.cliente_rut ? 'is-invalid' : ''}`}
                     placeholder="Ej: 12.345.678-9"
                     value={formData.cliente_rut}
                     onChange={handleFormChange}
                     disabled={modalMode === 'edit'} // El titular no cambia de RUT directamente
                     required
                   />
+                  <CampoError mensaje={formErrors.cliente_rut} />
                 </div>
                 <div className="form-group">
                   <label>Nombre del Cliente</label>
                   <input
                     type="text"
                     name="cliente_nombre"
-                    className="form-control"
+                    className={`form-control ${formErrors.cliente_nombre ? 'is-invalid' : ''}`}
                     placeholder="Nombre Completo"
                     value={formData.cliente_nombre}
                     onChange={handleFormChange}
                     required
                   />
+                  <CampoError mensaje={formErrors.cliente_nombre} />
                 </div>
               </div>
 
@@ -486,22 +648,24 @@ function Dashboard({ currentUser }) {
                   <input
                     type="email"
                     name="cliente_email"
-                    className="form-control"
+                    className={`form-control ${formErrors.cliente_email ? 'is-invalid' : ''}`}
                     placeholder="correo@ejemplo.com"
                     value={formData.cliente_email}
                     onChange={handleFormChange}
                   />
+                  <CampoError mensaje={formErrors.cliente_email} />
                 </div>
                 <div className="form-group">
                   <label>Teléfono Cliente</label>
                   <input
                     type="text"
                     name="cliente_telefono"
-                    className="form-control"
+                    className={`form-control ${formErrors.cliente_telefono ? 'is-invalid' : ''}`}
                     placeholder="+56 9 XXXX XXXX"
                     value={formData.cliente_telefono}
                     onChange={handleFormChange}
                   />
+                  <CampoError mensaje={formErrors.cliente_telefono} />
                 </div>
               </div>
 
@@ -511,24 +675,26 @@ function Dashboard({ currentUser }) {
                   <input
                     type="date"
                     name="fecha_inicio"
-                    className="form-control"
+                    className={`form-control ${formErrors.fecha_inicio ? 'is-invalid' : ''}`}
                     value={formData.fecha_inicio}
                     onChange={handleFormChange}
                     disabled={modalMode === 'edit'} // No se puede cambiar la fecha de inicio al editar
                     required
                   />
+                  <CampoError mensaje={formErrors.fecha_inicio} />
                 </div>
                 <div className="form-group">
                   <label>Fecha de Término</label>
                   <input
                     type="date"
                     name="fecha_termino"
-                    className="form-control"
+                    className={`form-control ${formErrors.fecha_termino ? 'is-invalid' : ''}`}
                     value={formData.fecha_termino}
                     onChange={handleFormChange}
                     disabled={modalMode === 'edit'} // No se puede cambiar la fecha de término al editar
                     required
                   />
+                  <CampoError mensaje={formErrors.fecha_termino} />
                 </div>
               </div>
 
@@ -538,39 +704,49 @@ function Dashboard({ currentUser }) {
                   <input
                     type="number"
                     name="monto_asegurado"
-                    className="form-control"
+                    className={`form-control ${formErrors.monto_asegurado ? 'is-invalid' : ''}`}
                     placeholder="Monto total cubierto"
+                    min="0"
+                    step="0.01"
                     value={formData.monto_asegurado}
                     onChange={handleFormChange}
                     disabled={modalMode === 'edit'}
                     required
                   />
+                  <CampoError mensaje={formErrors.monto_asegurado} />
                 </div>
                 <div className="form-group">
                   <label>Prima Mensual ($)</label>
                   <input
                     type="number"
                     name="prima"
-                    className="form-control"
+                    className={`form-control ${formErrors.prima ? 'is-invalid' : ''}`}
                     placeholder="Costo mensual"
+                    min="0"
+                    step="0.01"
                     value={formData.prima}
                     onChange={handleFormChange}
                     disabled={modalMode === 'edit'}
                     required
                   />
+                  <CampoError mensaje={formErrors.prima} />
                 </div>
               </div>
 
               <div className="form-group">
                 <label>Estado de la Póliza</label>
-                <input
-                  type="text"
-                  name="estado" 
-                  className="form-control"
+                <select
+                  name="estado"
+                  className={`form-control ${formErrors.estado ? 'is-invalid' : ''}`}
                   value={formData.estado}
                   onChange={handleFormChange}
                   disabled={modalMode === 'edit'}
-                />
+                >
+                  {opcionesEstado.map((opcion) => (
+                    <option key={opcion} value={opcion}>{opcion}</option>
+                  ))}
+                </select>
+                <CampoError mensaje={formErrors.estado} />
               </div>
 
               <div className="form-group">
