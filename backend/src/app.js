@@ -9,9 +9,39 @@ const clientRoutes = require('./routes/client.routes');
 
 const app = express();
 
-// Middlewares generales
-app.use(cors());
-app.use(express.json());
+// ---------------------------------------------------------------------------
+// CORS: solo la app desplegada en Vercel puede llamar a esta API.
+// Sin esto, cualquier sitio web podía hacer peticiones con las credenciales
+// del navegador de un usuario. Los orígenes se pueden ampliar desde Render
+// con la variable de entorno CORS_ORIGINS (separada por comas).
+// ---------------------------------------------------------------------------
+const ORIGENES_PERMITIDOS = (
+  process.env.CORS_ORIGINS || 'https://policy-app-two.vercel.app,http://localhost:5173,http://localhost:4173'
+)
+  .split(',')
+  .map((origen) => origen.trim())
+  .filter(Boolean);
+
+const esOrigenPermitido = (origen) => {
+  // Sin cabecera Origin: curl, Postman, peticiones del propio servidor.
+  if (!origen) return true;
+  return ORIGENES_PERMITIDOS.includes(origen);
+};
+
+app.use(
+  cors({
+    origin: (origen, callback) => {
+      // cb(null, false) omite las cabeceras CORS: el navegador bloquea la
+      // respuesta. No se lanza error para no convertirlo en un 500 del servidor.
+      callback(null, esOrigenPermitido(origen));
+    },
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-user-id'],
+    maxAge: 600
+  })
+);
+
+app.use(express.json({ limit: '100kb' }));
 
 // Asegurar que exista la carpeta de archivos cargados (uploads/polizas)
 const uploadDir = path.join(__dirname, '../uploads/polizas');

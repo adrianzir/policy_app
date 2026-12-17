@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<title>QA Responsive - Banco de pruebas</title>
+<style>
+  body { margin:0; background:#0b1220; color:#e5e7eb; font-family: system-ui, sans-serif; padding:16px; }
+  h1 { font-size:16px; margin:0 0 4px; }
+  p.sub { font-size:12px; color:#94a3b8; margin:0 0 14px; }
+  .row { display:flex; gap:16px; flex-wrap:wrap; align-items:flex-start; }
+  .col { background:#1f2937; border:1px solid #374151; border-radius:8px; padding:8px; }
+  .label { font-size:12px; margin-bottom:6px; color:#93c5fd; font-weight:600; }
+  iframe { border:0; background:#0f172a; display:block; }
+  #reporte { margin-top:16px; background:#0b1220; border:1px solid #374151; border-radius:8px;
+             padding:12px; font-family: ui-monospace, monospace; font-size:12px;
+             white-space:pre-wrap; max-height:460px; overflow:auto; line-height:1.5; }
+</style>
+</head>
+<body>
+<h1>Banco de pruebas responsive</h1>
+<p class="sub">state=<b id="st"></b> &nbsp;|&nbsp; click=<b id="ck"></b></p>
+<div class="row" id="row"></div>
+<div id="reporte">Esperando...</div>
+<script>
+const ANCHOS = [360, 390, 480, 768, 1024];
+const params = new URLSearchParams(location.search);
+const estado = params.get('state') || 'none';
+const clic = params.get('click') || '';
+document.getElementById('st').textContent = estado;
+document.getElementById('ck').textContent = clic || '(ninguno)';
+
+// Preparar el estado de sesión ANTES de montar los iframes
+if (estado === 'user') {
+  localStorage.setItem('policy_app_user', JSON.stringify({
+    nombre: 'Administrador General', rol: 'Administrador', username: 'admin'
+  }));
+  localStorage.removeItem('policy_app_client');
+} else if (estado === 'client') {
+  localStorage.setItem('policy_app_client', JSON.stringify({
+    nombre: 'Cliente Prueba', rut: '12.345.678-9'
+  }));
+  localStorage.removeItem('policy_app_user');
+} else {
+  localStorage.removeItem('policy_app_user');
+  localStorage.removeItem('policy_app_client');
+}
+
+const row = document.getElementById('row');
+const iframes = [];
+ANCHOS.forEach((w) => {
+  const col = document.createElement('div'); col.className = 'col';
+  const lab = document.createElement('div'); lab.className = 'label';
+  lab.textContent = w + ' px';
+  const f = document.createElement('iframe');
+  f.width = w; f.height = 720; f.src = '/';
+  col.appendChild(lab); col.appendChild(f); row.appendChild(col);
+  iframes.push({ w, f });
+});
+
+const SELECTORES = [
+  '.navbar-inner', '.navbar-nav', '.user-tag', '.dashboard-header',
+  '.dashboard-tabs', '.tab-header-actions', '.tab-search-wrapper',
+  '.modal-content', '.modal-actions', '.anular-group', '.policies-grid',
+  '.login-container', '.search-input-wrapper', '.grid-pills',
+  '.mockup-header-stats', '.glass-card', '.footer', '.hero-section h1',
+  '.table-container', '.modern-table', '.actions-cell', '.form-row',
+  '.landing-mockup-wrapper', '.premium-feature-card'
+];
+
+function inspeccionar() {
+  const salida = [];
+  let problemas = 0;
+
+  for (const { w, f } of iframes) {
+    let d;
+    try { d = f.contentDocument; } catch (e) { salida.push(w + 'px: SIN ACCESO ' + e.message); continue; }
+    if (!d || !d.body) { salida.push(w + 'px: sin documento'); continue; }
+    const win = f.contentWindow;
+    const docW = d.documentElement.clientWidth;
+    const scrollW = d.documentElement.scrollWidth;
+
+    const fuera = [];
+    SELECTORES.forEach((sel) => {
+      d.querySelectorAll(sel).forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) return;
+        const nombre = '.' + (el.className || el.tagName).toString().split(' ')[0];
+        // 1) Sobresale por la derecha del viewport
+        if (r.right > win.innerWidth + 1 || r.left < -1) {
+          fuera.push('FUERA DE PANTALLA ' + nombre + ' der=' + Math.round(r.right) +
+                    ' izq=' + Math.round(r.left) + ' (vp=' + win.innerWidth + ')');
+        }
+        // 2) Contenido recortado dentro del propio elemento
+        const cs = win.getComputedStyle(el);
+        if (el.scrollWidth > el.clientWidth + 1 && cs.overflowX === 'visible') {
+          fuera.push('CONTENIDO RECORTADO ' + nombre + ' (' + el.scrollWidth + '>' + el.clientWidth + ')');
+        }
+        // 3) Elementos apilados encima de otros (colisión vertical en flex/grid)
+        if (el.scrollHeight > el.clientHeight + 2 && cs.overflowY === 'visible' && cs.display.includes('flex')) {
+          fuera.push('DESBORDE VERTICAL ' + nombre + ' (' + el.scrollHeight + '>' + el.clientHeight + ')');
+        }
+      });
+    });
+
+    const lineas = ['== ' + w + 'px == scroll=' + scrollW + ' viewport=' + docW +
+                    ' desbordeH=' + (scrollW - docW)];
+    if (fuera.length) {
+      problemas++;
+      lineas.push('   PROBLEMAS:');
+      [...new Set(fuera)].forEach((x) => lineas.push('   - ' + x));
+    } else {
+      lineas.push('   OK');
+    }
+    salida.push(lineas.join('\n'));
+  }
+
+  const out = 'PROBLEMAS EN ' + problemas + ' de ' + iframes.length + ' anchos\n\n' + salida.join('\n');
+  document.getElementById('reporte').textContent = out;
+  window.__resultado = out;
+}
+
+// Clic opcional en una pestaña/enlace de navegación tras cargar
+setTimeout(() => {
+  if (!clic) return;
+  for (const { f } of iframes) {
+    try {
+      const d = f.contentDocument;
+      const el = [...d.querySelectorAll('.nav-link, .tab-btn')].find((e) => e.textContent.includes(clic));
+      if (el) el.click();
+    } catch (e) { /* ignorado */ }
+  }
+}, 2500);
+
+setTimeout(inspeccionar, 5000);
+</script>
+</body>
+</html>
